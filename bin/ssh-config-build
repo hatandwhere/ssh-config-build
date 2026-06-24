@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../lib/parse.sh
+. "$ROOT_DIR/lib/parse.sh"
+# shellcheck source=../lib/render.sh
+. "$ROOT_DIR/lib/render.sh"
+
+usage() {
+  cat <<'EOF'
+usage: ssh-config-build -f DIR [-i ORDER] [-o FILE] [-H GLOB] [-c]
+
+  -f, --fragments DIR  directory holding *.conf host fragments
+  -i, --include FILE   explicit fragment order, one basename per line
+  -o, --output FILE    write the composed config to FILE
+  -H, --host GLOB      keep only blocks whose Host matches GLOB
+  -c, --check          validate fragments and report a count
+  -h, --help           print this message
+EOF
+}
+
+die() {
+  printf 'error: %s\n' "$1" >&2
+  exit "${2:-2}"
+}
+
+need_value() {
+  if [ $# -lt 2 ] || [ -z "$2" ]; then
+    die "missing value for $1"
+  fi
+}
+
+main() {
+  local fragments='' order='' output='' host_glob='' check_only=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -f|--fragments) need_value "$@"; fragments=$2; shift 2 ;;
+      -i|--include)   need_value "$@"; order=$2; shift 2 ;;
+      -o|--output)    need_value "$@"; output=$2; shift 2 ;;
+      -H|--host)      need_value "$@"; host_glob=$2; shift 2 ;;
+      -c|--check)     check_only=1; shift ;;
+      -h|--help)      usage; exit 0 ;;
+      *)              usage >&2; die "unknown option: $1" ;;
+    esac
+  done
+
+  if [ -z "$fragments" ]; then
+    usage >&2
+    exit 2
+  fi
+  fragment_dir_guard "$fragments" || exit 2
+
+  local -a selected=()
+  local frag
+  while IFS= read -r frag; do
+    if [ -n "$frag" ]; then
+      selected+=("$frag")
+    fi
+  done < <(ordered_fragments "$fragments" "$order")
+
+  if [ "${#selected[@]}" -eq 0 ]; then
+    die "no fragments found in $fragments" 1
+  fi
+
+  local broken=0
+  for frag in "${selected[@]}"; do
+    validate_fragment "$frag" || broken=1
+  done
+  if [ "$broken" -ne 0 ]; then
+    die "validation failed" 1
+  fi
+
+  if [ "$check_only" -eq 1 ]; then
+    printf 'ok: %d fragments\n' "${#selected[@]}"
+    return 0
+  fi
+
+  if [ -n "$output" ]; then
+    compose "$fragments" "$host_glob" "${selected[@]}" > "$output"
+    printf 'wrote %s\n' "$output" >&2
+  else
+    compose "$fragments" "$host_glob" "${selected[@]}"
+  fi
+}
+
+main "$@"
