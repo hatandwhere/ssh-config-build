@@ -23,6 +23,10 @@ first_host() {
   printf '%s\n' "$1" | grep -m1 '^Host'
 }
 
+host_count() {
+  printf '%s\n' "$1" | grep -c '^Host'
+}
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/frags"
@@ -51,7 +55,8 @@ out=$("$BIN" -f "$work/frags")
 check 'filename sort is default' 'Host core' "$(first_host "$out")"
 
 out=$("$BIN" -f "$work/frags" -H 'edge')
-check 'host filter' 'Host edge' "$(first_host "$out")"
+check 'host glob keeps match' 'Host edge' "$(first_host "$out")"
+check 'host glob drops others' '1' "$(host_count "$out")"
 
 check 'check reports count' 'ok: 2 fragments' "$("$BIN" -f "$work/frags" --check)"
 
